@@ -1,11 +1,11 @@
 {
   "expo": {
-    "name": "Snowdrift Supercar Chase",
+    "name": "Supercar Highway Dash",
     "slug": "pea626a631067422db1c30af1fac94ce3",
     "version": "1.0.0",
-    "orientation": "portrait",
+    "orientation": "landscape",
     "icon": "./assets/icon.png",
-    "userInterfaceStyle": "automatic",
+    "userInterfaceStyle": "dark",
     "scheme": "pea626a631067422db1c30af1fac94ce3",
     "platforms": ["ios", "android", "web"],
     "ios": {

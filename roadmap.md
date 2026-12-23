@@ -11,4 +11,5 @@
 - [x] Trazer o jogo para este projeto (código, modelos, sons e imagens)
 - [x] Aston Martin Valkyrie virado para a frente
 - [x] Fibra de carbono escura e visível nos carros
-- [ ] Aplicativo para iPhone e Android que abre o jogo — aguarda a publicação do jogo (o aplicativo carrega o jogo a partir do endereço publicado)
+- [x] Aplicativo para iPhone e Android que abre o jogo (tela deitada)
+- [ ] Conferir o aplicativo em um iPhone e em um Android de verdade — aguarda instalação no aparelho

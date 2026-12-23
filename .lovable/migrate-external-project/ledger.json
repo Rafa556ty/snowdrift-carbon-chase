@@ -1,0 +1,9 @@
+[
+  {"capability":"code","source":"github:Rafa556ty/snowdrift-supercar-chase","outcome":"migrate","status":"verified","next_action":""},
+  {"capability":"media assets (113 models, sounds, images)","source":"published site CDN","outcome":"re-upload to this project","status":"verified","next_action":""},
+  {"capability":"schema","source":"none detected","outcome":"none","status":"verified","next_action":""},
+  {"capability":"records","source":"none (progress kept in browser storage)","outcome":"none","status":"verified","next_action":""},
+  {"capability":"auth identities","source":"none detected","outcome":"none","status":"verified","next_action":""},
+  {"capability":"external providers","source":"Google Fonts only","outcome":"preserve","status":"verified","next_action":""},
+  {"capability":"public endpoints, webhooks, schedules, secrets","source":"none detected","outcome":"none","status":"verified","next_action":""}
+]

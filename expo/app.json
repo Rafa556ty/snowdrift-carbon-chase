@@ -27,7 +27,8 @@
       "expo-font"
     ],
     "android": {
-      "package": "app.snowdriftsupercarchase.dxfdkp"
+      "package": "app.snowdriftsupercarchase.dxfdkp",
+      "versionCode": 2
     }
   }
 }

@@ -35500,7 +35500,7 @@ function Ny(e, t) {
 }
 
 function Py(e) {
-    return e.coarse || e.touchPoints > 0 && e.width < 1024 ? `touch` : `pc`
+    return e.coarse || e.touchPoints > 0 && e.width < 1024 || e.width < 1000 && e.height <= 540 ? `touch` : `pc`
 }
 
 function Fy(e, t) {
@@ -43702,7 +43702,8 @@ function aE() {
                 ke(Py({
                     touchPoints: navigator.maxTouchPoints || 0,
                     coarse: t.matches,
-                    width: window.innerWidth
+                    width: window.innerWidth,
+                    height: window.innerHeight
                 })), je(Iy({
                     width: window.innerWidth,
                     height: window.innerHeight
@@ -44097,8 +44098,9 @@ function aE() {
                         children: [`left`, `right`].map(e => (0, Q.jsx)(`button`, {
                             type: `button`,
                             ...We(e),
-                            "aria-label": e === `left` ? `Steer Left` : `Steer Right`,
-                            className: nw(`flex size-[min(92px,26vh)] items-center justify-center rounded-full border-2 backdrop-blur-xs transition-transform duration-75 select-none`, N[e] ? `scale-95 border-primary bg-steer-active text-primary` : `border-hud-border bg-hud/70 text-foreground/85`),
+                            "aria-label": e === `left` ? `Virar à esquerda` : `Virar à direita`,
+                            "data-on": N[e] || void 0,
+                            className: nw(`tc-btn tc-steer flex size-[min(92px,26vh)] items-center justify-center rounded-full border-2 backdrop-blur-xs transition-transform duration-75 select-none`, N[e] ? `scale-95 border-primary bg-steer-active text-primary` : `border-hud-border bg-hud/70 text-foreground/85`),
                             children: e === `left` ? (0, Q.jsx)(Mx, {
                                 className: `size-12`,
                                 strokeWidth: 2.5
@@ -44127,7 +44129,8 @@ function aE() {
                             type: `button`,
                             ...We(`brake`),
                             "aria-label": V.brake,
-                            className: nw(`corner-cut flex h-[min(96px,27vh)] w-[min(84px,24vh)] flex-col items-center justify-end border-2 pb-2 transition-transform duration-75 select-none`, N.brake ? `translate-y-1 scale-95 border-brake bg-brake/30` : `border-pedal-ridge bg-pedal`),
+                            "data-on": N.brake || void 0,
+                            className: nw(`tc-btn tc-pedal corner-cut flex h-[min(96px,27vh)] w-[min(84px,24vh)] flex-col items-center justify-end border-2 pb-2 transition-transform duration-75 select-none`, N.brake ? `translate-y-1 scale-95 border-brake bg-brake/30` : `border-pedal-ridge bg-pedal`),
                             children: [(0, Q.jsx)(`div`, {
                                 className: `pedal-ridges mb-1.5 h-[40%] w-[78%]`
                             }), (0, Q.jsx)(`span`, {
@@ -44138,7 +44141,8 @@ function aE() {
                             type: `button`,
                             ...We(`gas`),
                             "aria-label": V.gas,
-                            className: nw(`corner-cut flex h-[min(128px,36vh)] w-[min(84px,24vh)] flex-col items-center justify-end border-2 pb-2 transition-transform duration-75 select-none`, N.gas ? `translate-y-1 scale-95 border-pedal-active bg-primary/25` : `border-pedal-ridge bg-pedal`),
+                            "data-on": N.gas || void 0,
+                            className: nw(`tc-btn tc-pedal corner-cut flex h-[min(128px,36vh)] w-[min(84px,24vh)] flex-col items-center justify-end border-2 pb-2 transition-transform duration-75 select-none`, N.gas ? `translate-y-1 scale-95 border-pedal-active bg-primary/25` : `border-pedal-ridge bg-pedal`),
                             children: [(0, Q.jsx)(`div`, {
                                 className: `pedal-ridges mb-1.5 h-[50%] w-[72%]`
                             }), (0, Q.jsx)(`span`, {
@@ -44562,47 +44566,47 @@ var oE = aE;
 
 function sE({ onComplete }) {
     const video = (0, v.useRef)(null);
-    const [needsStart, setNeedsStart] = (0, v.useState)(false);
-    const playWithSound = (0, v.useCallback)(() => {
+    (0, v.useEffect)(() => {
         const element = video.current;
         if (!element) return;
-        element.muted = false;
-        return element.play();
-    }, []);
-    (0, v.useEffect)(() => {
         let active = true;
-        playWithSound()?.catch(error => {
-            if (active && error.name === `NotAllowedError`) setNeedsStart(true);
+        const unmute = () => { element.muted = false; };
+        element.muted = false;
+        element.play()?.catch(error => {
+            if (!active) return;
+            if (error.name !== `NotAllowedError`) return onComplete();
+            // Sound needs a tap first: start the intro silent and bring the sound in on the first tap or key.
+            element.muted = true;
+            window.addEventListener(`pointerdown`, unmute, { once: true });
+            window.addEventListener(`keydown`, unmute, { once: true });
+            element.play()?.catch(() => { active && onComplete(); });
         });
-        return () => { active = false; };
-    }, [playWithSound]);
-    return (0, z.jsxs)(`main`, {
+        return () => {
+            active = false;
+            window.removeEventListener(`pointerdown`, unmute);
+            window.removeEventListener(`keydown`, unmute);
+        };
+    }, [onComplete]);
+    return (0, z.jsx)(`main`, {
         className: `studio-intro`,
         "aria-label": `Apresentação da Torqen Studio`,
-        children: [(0, z.jsx)(`video`, {
+        children: (0, z.jsx)(`video`, {
             ref: video,
             src: `/__l5e/assets-v1/c91864e4-b7fe-447e-91f0-078130451eff/torqen-intro.mp4`,
             "aria-label": `Logo animada da Torqen Studio`,
             playsInline: true,
             preload: `auto`,
-            onPlaying: () => setNeedsStart(false),
             onEnded: onComplete,
             onError: onComplete
-        }), needsStart && (0, z.jsx)(`div`, {
-            className: `studio-intro-actions studio-intro-start`,
-            children: (0, z.jsx)(`button`, {
-                type: `button`,
-                onClick: () => playWithSound()?.catch(() => setNeedsStart(true)),
-                children: `Iniciar`
-            })
-        })]
+        })
     });
 }
 
 function cE() {
     let [e, t] = (0, v.useState)(!1);
+    let n = (0, v.useCallback)(() => t(!0), []);
     return e ? (0, z.jsx)(oE, {}) : (0, z.jsx)(sE, {
-        onComplete: () => t(!0)
+        onComplete: n
     })
 }
 var lE = class {

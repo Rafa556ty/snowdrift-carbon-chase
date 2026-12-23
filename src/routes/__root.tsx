@@ -104,6 +104,7 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       { rel: "stylesheet", href: "/game/original.css" },
       { rel: "stylesheet", href: "/game/shell.css" },
       { rel: "stylesheet", href: "/game/menu-v7.css" },
+      { rel: "stylesheet", href: "/game/screens-v8.css" },
       { rel: "icon", href: "/favicon.ico", type: "image/x-icon" },
     ],
   }),

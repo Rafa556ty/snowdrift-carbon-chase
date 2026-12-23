@@ -57,7 +57,49 @@ function loadClient() {
   return clientScript;
 }
 
+// The game is laid out for a wide screen. A page opened on a tall screen shows
+// the game in a frame turned on its side, so inside the frame the screen is
+// wide: sizes, touches and the 3D view all follow without the game knowing.
+function isFramed() {
+  return new URLSearchParams(window.location.search).has("frame");
+}
+
 function Game() {
+  const [turned] = useState(() => !isFramed() && window.innerHeight > window.innerWidth);
+  return turned ? <TurnedFrame /> : <GameClient />;
+}
+
+function TurnedFrame() {
+  const [size, setSize] = useState(() => ({ width: window.innerWidth, height: window.innerHeight }));
+
+  useEffect(() => {
+    const onResize = () => setSize({ width: window.innerWidth, height: window.innerHeight });
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+
+  const tall = size.height > size.width;
+  return (
+    <iframe
+      src="/?frame=1"
+      title="Supercar Highway Dash"
+      allow="autoplay; fullscreen; gamepad"
+      className="game-frame"
+      onLoad={(event) => event.currentTarget.contentWindow?.focus()}
+      style={
+        tall
+          ? {
+              width: size.height,
+              height: size.width,
+              transform: `translateX(${size.width}px) rotate(90deg)`,
+            }
+          : { width: size.width, height: size.height }
+      }
+    />
+  );
+}
+
+function GameClient() {
   const [stage, setStage] = useState<TrackStage | null>(null);
   const [tip, setTip] = useState(0);
   const [clientFailed, setClientFailed] = useState(false);

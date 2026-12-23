@@ -1,0 +1,9 @@
+/* Driving buttons, garage and store (loaded after menu-v7.css). */
+
+/* See-through driving buttons: the road stays visible under the thumbs. */
+.game-surface .tc-btn{background:#ffffff14;border:1.5px solid #ffffff66;color:#fff;backdrop-filter:none;box-shadow:none;-webkit-tap-highlight-color:transparent;touch-action:none}
+.game-surface .tc-btn[data-on]{background:#ff2a3c38;border-color:#ff5a66;color:#fff}
+.game-surface .tc-pedal{border-radius:14px;clip-path:none}
+.game-surface .tc-pedal .pedal-ridges{opacity:.28}
+.game-surface .tc-pedal span{color:#fff;text-shadow:0 1px 4px #000c}
+.game-surface .tc-steer svg{filter:drop-shadow(0 1px 3px #000c)}

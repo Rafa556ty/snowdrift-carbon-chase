@@ -335,7 +335,7 @@ void main() {
         this.trailItems = []; this.splatItems = []; this.trailDist = [0, 0];
 
         // car state
-        this.dirt = { value: 0 }; this.car = null; this.clumps = []; this.clumpMesh = null; this.grid = null;
+        this.dirt = { value: 0 }; this.car = null; this.clumps = []; this.clumpMesh = null; this.grid = null; this.cap = null; this.capMesh = null;
         this.vLong = 0; this.aLong = 0; this.lastX = 0; this.vLat = 0; this.aLat = 0; this.regrow = 0; this.runId = null;
         const cg = new Ico(.5, 2), cp = cg.attributes.position;
         for (let i = 0; i < cp.count; i++) {
@@ -414,7 +414,10 @@ void main() {
         }
     }
     attachCar(player) {
-        this.car = player; this.clumps = []; this.grid = null;
+        this.car = player; this.grid = null; this.cap = null;
+        if (this.capMesh) { this.capMesh.parent?.remove(this.capMesh); this.capMesh.geometry.dispose(); this.capMesh = null; }
+        if (this.clumpMesh) { this.clumpMesh.parent?.remove(this.clumpMesh); this.clumpMesh = null; }
+        this.clumps = [];
         player.updateMatrixWorld(true);
         const inv = new M4().copy(player.matrixWorld).invert(), m = new M4, v = new V3, pts = [];
         let minX = 1e9, maxX = -1e9, minZ = 1e9, maxZ = -1e9;
@@ -451,30 +454,117 @@ void main() {
             h = o;
         }
         this.grid = { h, nx, nz, minX, minZ, cell };
-        // flat-ish spots (bonnet, roof, rear deck) where snow can sit
-        const spots = [];
-        for (let z = 2; z < nz - 2; z++) for (let x = 2; x < nx - 2; x++) {
-            const k = z * nx + x, c = h[k];
-            if (c < .42) continue;
-            const l = h[k - 1], r = h[k + 1], f = h[k - nx], b = h[k + nx];
-            if (l < 0 || r < 0 || f < 0 || b < 0 || h[k - 2] < 0 || h[k + 2] < 0) continue;
-            if (Math.abs(r - l) / (2 * cell) > .42 || Math.abs(b - f) / (2 * cell) > .42) continue;
-            spots.push(k);
-        }
-        this.spots = spots;
-        const count = this.low ? 18 : 44;
+        this.buildCap(player);
+        // loose chunks that drop off the car when the blanket slides over an edge
+        const count = this.low ? 12 : 30;
         this.clumpMesh = new IMesh(this.clumpGeo, this.clumpMat, count);
-        this.clumpMesh.frustumCulled = false; this.clumpMesh.castShadow = true; this.clumpMesh.instanceMatrix.setUsage(Dynamic); this.clumpMesh.userData.noDamage = true;
+        this.clumpMesh.frustumCulled = false; this.clumpMesh.castShadow = false; this.clumpMesh.instanceMatrix.setUsage(Dynamic); this.clumpMesh.userData.noDamage = true;
         player.add(this.clumpMesh);
-        for (let i = 0; i < count; i++) this.clumps.push(this.newClump(i, 1));
+        _m.makeScale(0, 0, 0);
+        for (let i = 0; i < count; i++) { this.clumps.push({ i, state: `gone` }); this.clumpMesh.setMatrixAt(i, _m); }
     }
-    newClump(i, grown) {
-        const g = this.grid, k = this.spots.length ? this.spots[Math.floor(Math.random() * this.spots.length)] : -1;
-        if (k < 0) return { state: `gone`, i };
-        return {
-            i, state: `stuck`, x: g.minX + (k % g.nx + Math.random()) * g.cell, z: g.minZ + (Math.floor(k / g.nx) + Math.random()) * g.cell, y: 0,
-            vx: 0, vy: 0, vz: 0, size: .16 + Math.random() * .2, flat: .3 + Math.random() * .25, yaw: Math.random() * 6.3, grip: .38 + Math.random() * .4, grow: grown, spin: 0
+    // A blanket of snow lying on the bonnet, roof and rear deck: a height field
+    // over the car body. Loose snow slides as one sheet under acceleration, wind
+    // and cornering and drops off the edges; a thin patchy layer stays frozen on.
+    buildCap(player) {
+        const g = this.grid, cell = this.low ? .1 : .06;
+        const nx = Math.floor((g.nx - 1) * g.cell / cell), nz = Math.floor((g.nz - 1) * g.cell / cell), n = nx * nz;
+        if (nx < 4 || nz < 4) return;
+        const n2 = (x, z) => {
+            const ix = Math.floor(x), iz = Math.floor(z), fx = x - ix, fz = z - iz, sx = fx * fx * (3 - 2 * fx), sz = fz * fz * (3 - 2 * fz), hh = (a, b) => hash(a * 17.3 + b * 91.7);
+            return (hh(ix, iz) * (1 - sx) + hh(ix + 1, iz) * sx) * (1 - sz) + (hh(ix, iz + 1) * (1 - sx) + hh(ix + 1, iz + 1) * sx) * sz;
         };
+        const base = new Float32Array(n), dist = new Float32Array(n), full = new Float32Array(n), stuck = new Float32Array(n), grip = new Float32Array(n);
+        const e = .1, X = i => g.minX + i * cell, Z = i => g.minZ + i * cell;
+        for (let iz = 0; iz < nz; iz++) for (let ix = 0; ix < nx; ix++) {
+            const k = iz * nx + ix, x = X(ix), z = Z(iz), c = this.heightAt(x, z);
+            base[k] = c;
+            if (c < .42) continue;
+            const l = this.heightAt(x - e, z), r = this.heightAt(x + e, z), f = this.heightAt(x, z - e), b = this.heightAt(x, z + e);
+            if (l < 0 || r < 0 || f < 0 || b < 0) continue;
+            if (Math.abs(r - l) / (2 * e) > .5 || Math.abs(b - f) / (2 * e) > .5) continue;
+            dist[k] = 99;
+        }
+        // distance (in cells) to the nearest place snow cannot lie: rounds the edges of the blanket
+        for (let pass = 0; pass < 2; pass++) {
+            const a = pass ? n - 1 : 0, b = pass ? -1 : n, s = pass ? -1 : 1;
+            for (let k = a; k !== b; k += s) {
+                if (!dist[k]) continue;
+                const ix = k % nx, iz = (k - ix) / nx;
+                const p = ix - s >= 0 && ix - s < nx ? dist[k - s] : 0, q = iz - s >= 0 && iz - s < nz ? dist[k - s * nx] : 0;
+                dist[k] = Math.min(dist[k], p + 1, q + 1);
+            }
+        }
+        const round = .24 / cell;
+        for (let k = 0; k < n; k++) {
+            if (!dist[k]) continue;
+            const x = X(k % nx), z = Z(Math.floor(k / nx)), t = Math.min(1, dist[k] / round), p = 1 - (1 - t) * (1 - t);
+            full[k] = (.016 + .05 * p) * (.75 + .5 * n2(x * 1.9 + 3, z * 1.9));
+            const patch = n2(x * 4.3, z * 4.3) * .65 + n2(x * 11 + 7, z * 11) * .35;
+            stuck[k] = Math.min(full[k], Math.max(0, patch - .47) * .09, .017);
+            grip[k] = .26 + .5 * n2(x * 2.6 + 11, z * 2.6 + 5);
+        }
+        const pos = new Float32Array(n * 3), nor = new Float32Array(n * 3), col = new Float32Array(n * 4), idx = [];
+        for (let k = 0; k < n; k++) { pos[k * 3] = X(k % nx); pos[k * 3 + 2] = Z(Math.floor(k / nx)); pos[k * 3 + 1] = Math.max(0, base[k]); nor[k * 3 + 1] = 1; }
+        for (let iz = 0; iz < nz - 1; iz++) for (let ix = 0; ix < nx - 1; ix++) {
+            const k = iz * nx + ix;
+            if (base[k] < 0 || base[k + 1] < 0 || base[k + nx] < 0 || base[k + nx + 1] < 0) continue;
+            if (!dist[k] && !dist[k + 1] && !dist[k + nx] && !dist[k + nx + 1]) continue;
+            idx.push(k, k + nx, k + 1, k + 1, k + nx, k + nx + 1);
+        }
+        if (!idx.length) return;
+        const geo = new BufGeo;
+        geo.setAttribute(`position`, new BufAttr(pos, 3)); geo.setAttribute(`normal`, new BufAttr(nor, 3)); geo.setAttribute(`color`, new BufAttr(col, 4));
+        geo.setIndex(idx);
+        for (const a of [`position`, `normal`, `color`]) geo.attributes[a].setUsage(Dynamic);
+        this.capMat ??= this.makeCapMaterial();
+        this.capMesh = new Mesh(geo, this.capMat);
+        this.capMesh.frustumCulled = false; this.capMesh.receiveShadow = true; this.capMesh.renderOrder = 3; this.capMesh.userData.noDamage = true;
+        player.add(this.capMesh);
+        this.cap = { nx, nz, n, cell, base, hold: dist, full, stuck, grip, L: new Float32Array(n), M: new Float32Array(n), S: new Float32Array(n), tmp: new Float32Array(n), ux: 0, uz: 0, moving: false, dirty: true, tick: 0, filled: false };
+        this.fillCap(1);
+    }
+    makeCapMaterial() {
+        const m = new Std({ color: 0xffffff, roughness: .92, metalness: 0, vertexColors: true, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+        m.onBeforeCompile = sh => {
+            sh.vertexShader = `varying vec3 vCapP;\n` + sh.vertexShader.replace(`#include <begin_vertex>`, `#include <begin_vertex>\n  vCapP = position;`);
+            sh.fragmentShader = `varying vec3 vCapP;\n${NOISE_GLSL}` + sh.fragmentShader.replace(`#include <color_fragment>`, `#include <color_fragment>
+  float cpN = snNoise(vCapP * 34.0) * 0.6 + snNoise(vCapP * 90.0) * 0.4;
+  diffuseColor.rgb *= 0.93 + 0.09 * cpN;
+  diffuseColor.a = smoothstep(0.16 + cpN * 0.3, 0.52 + cpN * 0.3, diffuseColor.a);
+  if (diffuseColor.a < 0.02) discard;`);
+        };
+        m.customProgramCacheKey = () => `car-snow-cap1`;
+        return m;
+    }
+    fillCap(amount) {
+        const c = this.cap; if (!c) return;
+        for (let k = 0; k < c.n; k++) { c.S[k] = c.stuck[k] * Math.min(1, amount * 3); c.L[k] = Math.max(0, c.full[k] - c.stuck[k]) * amount; c.M[k] = 0; }
+        c.ux = c.uz = 0; c.moving = false; c.filled = amount >= 1; c.dirty = true;
+    }
+    refreshCap() {
+        const c = this.cap, g = this.capMesh.geometry, pos = g.attributes.position.array, nor = g.attributes.normal.array, col = g.attributes.color.array, { nx, nz, n, cell } = c, T = c.tmp;
+        for (let k = 0; k < n; k++) {
+            const t = c.S[k] + c.L[k] + c.M[k]; T[k] = t;
+            pos[k * 3 + 1] = Math.max(0, c.base[k]) + .004 + t;
+            const w = Math.min(1, t / .03), j = k * 4;
+            col[j] = .80 + .19 * w; col[j + 1] = .86 + .135 * w; col[j + 2] = .93 + .07 * w; col[j + 3] = Math.min(1, t / .011);
+        }
+        const inv = 1 / (2 * cell);
+        for (let iz = 0; iz < nz; iz++) for (let ix = 0; ix < nx; ix++) {
+            const k = iz * nx + ix, y = pos[k * 3 + 1];
+            const l = ix > 0 && c.base[k - 1] >= 0 ? pos[(k - 1) * 3 + 1] : y, r = ix < nx - 1 && c.base[k + 1] >= 0 ? pos[(k + 1) * 3 + 1] : y;
+            const f = iz > 0 && c.base[k - nx] >= 0 ? pos[(k - nx) * 3 + 1] : y, b = iz < nz - 1 && c.base[k + nx] >= 0 ? pos[(k + nx) * 3 + 1] : y;
+            const dx = clamp((r - l) * inv, -1.2, 1.2), dz = clamp((b - f) * inv, -1.2, 1.2), q = 1 / Math.hypot(dx, 1, dz);
+            nor[k * 3] = -dx * q; nor[k * 3 + 1] = q; nor[k * 3 + 2] = -dz * q;
+        }
+        g.attributes.position.needsUpdate = g.attributes.normal.needsUpdate = g.attributes.color.needsUpdate = true;
+        c.dirty = false;
+    }
+    dropChunk(x, y, z, size, ux, uz) {
+        const c = this.clumps.find(c => c.state === `gone`); if (!c) return;
+        const side = Math.sign(x) || (Math.random() < .5 ? -1 : 1);
+        Object.assign(c, { state: `free`, x, y, z, vx: ux + side * (.8 + Math.random() * 1.6), vy: 1 + Math.random() * 1.2, vz: uz, size, flat: .45 + Math.random() * .3, yaw: Math.random() * 6.3, spin: 0 });
     }
     heightAt(x, z) {
         const g = this.grid, fx = (x - g.minX) / g.cell, fz = (z - g.minZ) / g.cell, ix = Math.floor(fx), iz = Math.floor(fz);
@@ -488,54 +578,86 @@ void main() {
         const p = this.spray[this.sprayNext]; this.sprayNext = (this.sprayNext + 1) % this.spray.length;
         p.s.position.set(x, y, z); p.v.set(vx, vy, vz); p.life = 0; p.max = life; p.size0 = size0; p.size1 = size1; p.a = alpha; p.s.visible = true;
     }
-    updateClumps(dt, speedMs, onSnow, carX, pz) {
-        if (!this.grid || !this.clumpMesh) return;
-        const wind = .0028 * speedMs * speedMs;
-        let alive = 0;
-        for (const c of this.clumps) {
-            if (c.state === `gone`) { _m.makeScale(0, 0, 0); this.clumpMesh.setMatrixAt(c.i, _m); continue; }
-            alive++;
-            c.grow = Math.min(1, c.grow + dt * .5);
-            if (c.state !== `free`) {
-                const h = this.heightAt(c.x, c.z);
-                if (h < .3) { c.state = `free`; c.vy = 0; }
-                else {
-                    const e = .12, hx = this.heightAt(c.x + e, c.z), hx0 = this.heightAt(c.x - e, c.z), hz = this.heightAt(c.x, c.z + e), hz0 = this.heightAt(c.x, c.z - e);
-                    const gx = hx < 0 || hx0 < 0 ? 0 : clamp((hx - hx0) / (2 * e), -1.5, 1.5), gz = hz < 0 || hz0 < 0 ? 0 : clamp((hz - hz0) / (2 * e), -1.5, 1.5);
-                    // forces felt in the car's frame: inertia, wind, gravity along the slope
-                    let ax = -this.aLat - G * gx * .8, az = this.aLong + wind - G * gz * .8;
-                    const push = Math.hypot(ax, az);
-                    if (c.state === `stuck`) { if (push > c.grip * G) c.state = `slide`; }
-                    if (c.state === `slide`) {
-                        const sp = Math.hypot(c.vx, c.vz), mu = .22 * G;
-                        if (sp > .02) { ax -= c.vx / sp * mu; az -= c.vz / sp * mu; }
-                        c.vx += ax * dt; c.vz += az * dt; c.x += c.vx * dt; c.z += c.vz * dt; c.spin += sp * dt * 1.5;
-                        if (Math.hypot(c.vx, c.vz) < .08 && push < c.grip * G * .6) { c.state = `stuck`; c.vx = c.vz = 0; }
-                    }
-                    c.y = h;
-                }
-            }
-            if (c.state === `free`) {
-                c.vy -= G * dt; c.vz += (speedMs - c.vz) * 1.1 * dt;
-                c.x += c.vx * dt; c.y += c.vy * dt; c.z += c.vz * dt; c.spin += dt * 6;
-                if (c.y <= .05) {
-                    if (onSnow > .3 && Math.abs(c.z) < 30) {
-                        this.addSplat(carX + c.x, pz - c.z, c.size * 2.6);
-                        for (let k = 0; k < 2; k++) this.puff(carX + c.x, .12, c.z, (Math.random() - .5) * 1.5, .8 + Math.random(), speedMs * .6, .2, .7, .5, .5);
-                    }
-                    c.state = `gone`; continue;
-                }
-            }
-            const s = c.size * c.grow;
-            _m.compose(_p.set(c.x, c.y + s * c.flat * .12, c.z), _q.setFromEuler(_e.set(c.state === `free` ? c.spin : 0, c.yaw + c.spin * .2, 0)), _s.set(s * 1.25, s * c.flat * (c.state === `free` ? 1.6 : 1), s * 1.25));
-            this.clumpMesh.setMatrixAt(c.i, _m);
+    updateCarSnow(dt, speedMs, onSnow, carX, pz) {
+        const c = this.cap;
+        if (!c || !this.capMesh) return;
+        const { nx, nz, n, cell, L, M } = c;
+        // forces felt in the car's frame: inertia plus the wind over the body
+        const ax = -this.aLat, az = this.aLong + .0028 * speedMs * speedMs, push = Math.hypot(ax, az);
+        if (push > .26 * G) {
+            const lim = push / G;
+            for (let k = 0; k < n; k++) if (L[k] > 0 && lim > c.grip[k]) { M[k] += L[k]; L[k] = 0; c.moving = true; c.filled = false; }
         }
-        this.clumpMesh.instanceMatrix.needsUpdate = true;
-        // fresh snow settles again while the car is slow or parked outside
-        if (alive < this.clumps.length && onSnow > .5 && speedMs < 8) {
-            this.regrow += dt;
-            if (this.regrow > 1.1) { this.regrow = 0; const c = this.clumps.find(c => c.state === `gone`); if (c) Object.assign(c, this.newClump(c.i, 0)); }
+        if (c.moving) {
+            const sp = Math.hypot(c.ux, c.uz), mu = .2 * G;
+            let fx = ax, fz = az;
+            if (sp > .02) { fx -= c.ux / sp * mu; fz -= c.uz / sp * mu; }
+            c.ux = clamp(c.ux + fx * dt, -3.5, 3.5); c.uz = clamp(c.uz + fz * dt, -3.5, 3.5);
+            if (Math.hypot(c.ux, c.uz) < .06 && push < .16 * G) {
+                for (let k = 0; k < n; k++) { L[k] += M[k]; M[k] = 0; }
+                c.ux = c.uz = 0; c.moving = false;
+            } else {
+                // shift the moving sheet; whatever leaves a place that can hold snow falls off
+                const dx = clamp(c.ux * dt / cell, -.95, .95), dz = clamp(c.uz * dt / cell, -.95, .95);
+                const sx = dx >= 0 ? -1 : 1, sz = dz >= 0 ? -nx : nx, wx = Math.abs(dx), wz = Math.abs(dz), T = c.tmp;
+                let left = 0, drops = 0;
+                for (let iz = 0; iz < nz; iz++) for (let ix = 0; ix < nx; ix++) {
+                    const k = iz * nx + ix, okx = ix + sx >= 0 && ix + sx < nx, okz = dz >= 0 ? iz > 0 : iz < nz - 1;
+                    let t = M[k] * (1 - wx) * (1 - wz);
+                    if (okx) t += M[k + sx] * wx * (1 - wz);
+                    if (okz) t += M[k + sz] * (1 - wx) * wz;
+                    if (okx && okz) t += M[k + sx + sz] * wx * wz;
+                    if (t < .0012) t = 0;
+                    if (t > 0 && !c.hold[k]) {
+                        if (t > .006 && drops < 2 && Math.random() < .2) {
+                            drops++;
+                            const x = this.grid.minX + ix * cell, z = this.grid.minZ + iz * cell;
+                            this.dropChunk(x, Math.max(.45, c.base[k]) + .03, z, .07 + Math.min(.1, t * 2.2) + Math.random() * .05, c.ux, c.uz);
+                            if (onSnow > .3) this.puff(carX + x, Math.max(.5, c.base[k]) + .05, z, (Math.random() - .5) * 1.4, .3 + Math.random() * .8, speedMs * .5 + c.uz, .16, .7 + Math.random() * .5, .55, .32);
+                        }
+                        t = 0;
+                    }
+                    T[k] = t; left += t;
+                }
+                M.set(T);
+                if (left <= 0) { c.moving = false; c.ux = c.uz = 0; }
+            }
+            c.dirty = true;
+        } else if (!c.filled && onSnow > .5 && speedMs < 8) {
+            // fresh snow settles again while the car is slow or parked outside
+            let more = false;
+            for (let k = 0; k < n; k++) {
+                const cap = c.full[k]; if (!cap) continue;
+                if (c.S[k] < c.stuck[k]) c.S[k] = Math.min(c.stuck[k], c.S[k] + cap * dt / 8);
+                const room = cap - c.S[k] - L[k];
+                if (room > 0) { L[k] += Math.min(room, cap * dt / 24); more = true; }
+            }
+            c.filled = !more; c.tick += dt;
+            if (c.tick > .2 || c.filled) { c.tick = 0; c.dirty = true; }
         }
+        if (c.dirty) this.refreshCap();
+
+        // chunks in the air
+        if (!this.clumpMesh) return;
+        let any = false;
+        for (const k of this.clumps) {
+            if (k.state !== `free`) { if (k.shown) { _m.makeScale(0, 0, 0); this.clumpMesh.setMatrixAt(k.i, _m); k.shown = false; any = true; } continue; }
+            any = true; k.shown = true;
+            k.vy -= G * dt; k.vz += (speedMs - k.vz) * 1.1 * dt;
+            k.x += k.vx * dt; k.y += k.vy * dt; k.z += k.vz * dt; k.spin += dt * 6;
+            if (k.y <= .05 || Math.abs(k.z) > 40) {
+                if (onSnow > .3 && Math.abs(k.z) < 30) {
+                    this.addSplat(carX + k.x, pz - k.z, k.size * 3);
+                    this.puff(carX + k.x, .12, k.z, (Math.random() - .5) * 1.5, .8 + Math.random(), speedMs * .6, .2, .7, .5, .5);
+                }
+                k.state = `gone`; _m.makeScale(0, 0, 0); this.clumpMesh.setMatrixAt(k.i, _m); k.shown = false; continue;
+            }
+            // hidden while it passes through the body
+            const s = k.y < this.heightAt(k.x, k.z) - .02 ? 0 : k.size;
+            _m.compose(_p.set(k.x, k.y, k.z), _q.setFromEuler(_e.set(k.spin, k.yaw + k.spin * .2, 0)), _s.set(s, s * k.flat, s));
+            this.clumpMesh.setMatrixAt(k.i, _m);
+        }
+        if (any) this.clumpMesh.instanceMatrix.needsUpdate = true;
     }
     addSplat(x, dist, size) { this.splatItems.push({ x, dist, size, yaw: Math.random() * 6.3 }); if (this.splatItems.length > this.splatMax) this.splatItems.shift(); }
     addTrail(x, dist, yaw, width, len) { this.trailItems.push({ x, dist, yaw, width, len }); if (this.trailItems.length > this.trailMax) this.trailItems.shift(); }
@@ -568,7 +690,7 @@ void main() {
         }
         if (R.player && R.player !== this.car) { try { this.attachCar(R.player); } catch (e) { console.warn(`car snow`, e); this.car = R.player; } }
         if (wheels?.length) this.dirtyWheels(wheels);
-        this.updateClumps(dt, v, onSnow, playerX, pz);
+        this.updateCarSnow(dt, v, onSnow, playerX, pz);
 
         // wheels: spray, dirt and dragged-snow trail
         const slip = clamp(1 - speed / 130, 0, 1), throttle = gas ? .35 + .65 * slip : 0;
@@ -620,6 +742,7 @@ void main() {
     reset(snap) {
         this.runId = snap.runId ?? null; this.trailItems.length = 0; this.splatItems.length = 0; this.dirt.value = 0; this.aLong = this.aLat = 0; this.vLong = (snap.player?.speed ?? 0) / 3.6;
         for (const p of this.spray) p.s.visible = false;
-        if (this.grid) this.clumps = this.clumps.map(c => this.newClump(c.i, 1));
+        for (const c of this.clumps) c.state = `gone`;
+        this.fillCap(1);
     }
 }
